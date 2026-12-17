@@ -1,0 +1,10 @@
+target/
+!.mvn/maven.config
+.env
+!.env.example
+*.iml
+.idea/
+.vscode/
+*.class
+*.log
+.DS_Store

@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+env:
+  MAVEN_OPTS: >-
+    -Dhttp.keepAlive=false
+    -Dmaven.wagon.http.rewrite=false
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: maven
+
+      - name: Lint (spotless / google-java-format)
+        run: mvn -B spotless:check
+
+      - name: Build, unit tests, integration tests (Testcontainers), dependency scan
+        run: mvn -B verify -Pci
+
+      - name: Build Docker image
+        run: docker build -t order-orchestration:${{ github.sha }} -t order-orchestration:latest .
+
+      # Plan requirement: "docker compose up --abort-on-container-exit" brings up
+      # app + PostgreSQL + Kafka + Zipkin. Detached up + health poll below is the
+      # CI-safe equivalent (plain up --abort-on-container-exit would hang while the
+      # app container keeps running).
+      - name: Bring up stack with Docker Compose
+        run: docker compose up -d
+
+      - name: Verify /actuator/health returns UP
+        run: |
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:8080/actuator/health > /dev/null; then
+              echo "::notice::App health is UP"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "::error::App did not become healthy"
+          docker compose logs app || true
+          exit 1
+
+      - name: Tear down stack
+        run: docker compose down
+        if: always()
